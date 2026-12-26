@@ -4,268 +4,147 @@ local Workspace = game:GetService("Workspace")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
-local RunService = game:GetService("RunService")
 local Debris = game:GetService("Debris")
 
 local ghHost = table.concat({"raw", "github" .. "usercontent", "com"}, ".")
 local MODEL_URL = "https://" .. ghHost .. "/Francisco1692qzd/RevivedOldHardcore/main/oldShocker.rbxm"
 
-G.ShockerAssetCache = G.ShockerAssetCache or {
-	modelTemplate = nil
-}
+G.ShockerAssetCache = G.ShockerAssetCache or {assetId = nil}
 
-local function loadShockerModel(url)
-	if G.ShockerAssetCache.modelTemplate and G.ShockerAssetCache.modelTemplate.Parent ~= nil then
-		local okClone, cloned = pcall(function() return G.ShockerAssetCache.modelTemplate:Clone() end)
-		if okClone and cloned then return cloned end
-	end
+local function loadShockerModel()
 	if not (writefile and getcustomasset and request) then return nil end
-
-	local hash = 0
-	for i = 1, #url do
-		hash = (hash * 31 + string.byte(url, i)) % 2^32
-	end
-	local fileName = "shocker_v5_clean_" .. tostring(hash) .. ".rbxm"
-	local okEx, exists = pcall(function() return isfile and isfile(fileName) end)
-
-	if not (okEx and exists) then
-		local okReq, response = pcall(request, {Url = url, Method = "GET"})
-		if not okReq or not response or response.StatusCode ~= 200 or not response.Body then
-			return nil
+	local assetId = G.ShockerAssetCache.assetId
+	if not assetId then
+		local fn = "shocker_mob_v5.rbxm"
+		if not (isfile and isfile(fn)) then
+			local ok, res = pcall(request, {Url = MODEL_URL, Method = "GET"})
+			if not ok or not res or res.StatusCode ~= 200 or not res.Body then return nil end
+			pcall(writefile, fn, res.Body)
 		end
-		pcall(writefile, fileName, response.Body)
+		local okA, id = pcall(getcustomasset, fn)
+		if okA and id then assetId = id G.ShockerAssetCache.assetId = id end
 	end
-
-	local okAsset, assetId = pcall(getcustomasset, fileName)
-	if not okAsset or not assetId then return nil end
-
-	local okLoad, result = pcall(function() return game:GetObjects(assetId)[1] end)
-	if okLoad and result then
-		G.ShockerAssetCache.modelTemplate = result:Clone()
-		return result
-	end
-	return nil
+	if not assetId then return nil end
+	local okLoad, obj = pcall(function() return game:GetObjects(assetId)[1] end)
+	return okLoad and obj or nil
 end
 
-local function createFallbackShocker()
-	local model = Instance.new("Model")
-	model.Name = "Shocker"
-	local part = Instance.new("Part")
-	part.Name = "OOGA BOOGAAAA"
-	part.Size = Vector3.new(3, 3, 3)
-	part.Transparency = 1
-	part.Anchored = true
-	part.CanCollide = false
-	part.CastShadow = false
-	part.Parent = model
-
-	local att = Instance.new("Attachment", part)
-	local pe = Instance.new("ParticleEmitter", att)
+local function createFallback()
+	local m = Instance.new("Model")
+	m.Name = "Shocker"
+	local p = Instance.new("Part", m)
+	p.Name = "OOGA BOOGAAAA"
+	p.Size = Vector3.new(3, 3, 3)
+	p.Transparency = 1
+	p.Anchored = true
+	p.CanCollide = false
+	local pe = Instance.new("ParticleEmitter", Instance.new("Attachment", p))
 	pe.Texture = "rbxassetid://94319277869668"
-	pe.Rate = 20
+	pe.Rate = 14
 	pe.Lifetime = NumberRange.new(0.2, 0.35)
-	pe.Speed = NumberRange.new(0, 1)
 	pe.Size = NumberSequence.new(3.5)
 	pe.LockedToPart = true
-
-	return model
-end
-
-local function safeShake(hum, duration, intensity)
-	if not hum or not hum.Parent then return end
-	task.spawn(function()
-		local elapsed = 0
-		while duration > elapsed and hum and hum.Parent do
-			elapsed += RunService.Heartbeat:Wait()
-			local fade = 1 - math.clamp(elapsed / duration, 0, 1)
-			local mag = intensity * fade
-			hum.CameraOffset = Vector3.new(
-				(math.random() - 0.5) * 2 * mag,
-				(math.random() - 0.5) * 2 * mag,
-				0
-			)
-		end
-		if hum and hum.Parent then
-			hum.CameraOffset = Vector3.new(0, 0, 0)
-		end
-	end)
+	return m
 end
 
 local function SpawnShocker()
 	if G.ShockerRunning then return end
 	G.ShockerRunning = true
 
-	local function finishShocker()
-		G.ShockerRunning = false
-	end
-
 	local lp = Players.LocalPlayer
 	local char = lp.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local cam = Workspace.CurrentCamera
-	if not (char and hum and root and cam and hum.Health > 0) then
-		finishShocker()
-		return
-	end
+	if not (char and hum and root and hum.Health > 0) then G.ShockerRunning = false return end
 
-	local gameData = ReplicatedStorage:FindFirstChild("GameData")
-	local latestRoom = gameData and gameData:FindFirstChild("LatestRoom")
-	if latestRoom then
-		local r = latestRoom.Value
-		if r == 50 or r == 100 then
-			finishShocker()
-			return
-		end
-		local currRoom = Workspace.CurrentRooms:FindFirstChild(tostring(r))
-		if currRoom and currRoom:FindFirstChild("Eye", true) then
-			finishShocker()
-			return
-		end
-	end
-	if Workspace:FindFirstChild("SeekMovingNewClone") or Workspace:FindFirstChild("SeekMoving") then
-		finishShocker()
-		return
-	end
+	local gd = ReplicatedStorage:FindFirstChild("GameData")
+	local lr = gd and gd:FindFirstChild("LatestRoom")
+	if lr and (lr.Value == 50 or lr.Value == 100) then G.ShockerRunning = false return end
+	if Workspace:FindFirstChild("SeekMovingNewClone") or Workspace:FindFirstChild("SeekMoving") then G.ShockerRunning = false return end
 
-	local entity = loadShockerModel(MODEL_URL) or createFallbackShocker()
-	if not entity then
-		finishShocker()
-		return
-	end
+	local entity = loadShockerModel() or createFallback()
+	if not entity then G.ShockerRunning = false return end
 
 	for _, obj in ipairs(entity:GetDescendants()) do
 		if obj:IsA("BasePart") then
 			obj.Anchored = true
 			obj.CanCollide = false
-			obj.CanTouch = false
-			obj.CanQuery = false
 			obj.CastShadow = false
 		elseif obj:IsA("Sound") and obj.Name == "PlaySound" then
 			obj.PlayOnRemove = false
 		elseif obj:IsA("ParticleEmitter") then
-			if obj.Rate > 40 then obj.Rate = 40 end
+			if obj.Rate > 15 then obj.Rate = 15 end
 		end
 	end
 
 	local mainPart = entity:FindFirstChild("OOGA BOOGAAAA") or entity:FindFirstChildWhichIsA("BasePart")
-	if not mainPart then
-		entity:Destroy()
-		finishShocker()
-		return
-	end
+	if not mainPart then entity:Destroy() G.ShockerRunning = false return end
 
 	entity.PrimaryPart = mainPart
 	entity:PivotTo(root.CFrame * CFrame.new(0, 0.5, -11))
 	entity.Parent = Workspace
-	Debris:AddItem(entity, 12)
+	Debris:AddItem(entity, 10)
 
-	local spawnSound = entity:FindFirstChild("PlaySound", true)
-	local attackSound = entity:FindFirstChild("HORROR SCREAM 15", true)
-	if spawnSound and spawnSound:IsA("Sound") then spawnSound:Play() end
+	local sp = entity:FindFirstChild("PlaySound", true)
+	local atk = entity:FindFirstChild("HORROR SCREAM 15", true)
+	if sp and sp:IsA("Sound") then sp:Play() end
 
-	local function isPlayerLooking()
-		local currentCam = Workspace.CurrentCamera
-		if not mainPart or not mainPart.Parent or not currentCam then return false end
-		local entityPos = mainPart.Position
-		local _, onScreen = currentCam:WorldToViewportPoint(entityPos)
-		if not onScreen then return false end
-		local toEntity = (entityPos - currentCam.CFrame.Position).Unit
-		return toEntity:Dot(currentCam.CFrame.LookVector) > 0.68
+	local function looking()
+		local cam = Workspace.CurrentCamera
+		if not mainPart.Parent or not cam then return false end
+		local _, onScr = cam:WorldToViewportPoint(mainPart.Position)
+		if not onScr then return false end
+		return (mainPart.Position - cam.CFrame.Position).Unit:Dot(cam.CFrame.LookVector) > 0.68
 	end
 
-	local function dismissShocker(grantAch)
-		if grantAch and G.GrantHardcoreAchievement then
-			pcall(G.GrantHardcoreAchievement, "Shocker")
+	local function finish(ach)
+		if ach and G.GrantHardcoreAchievement then pcall(G.GrantHardcoreAchievement, "Shocker") end
+		if entity.Parent then
+			mainPart.Anchored = false
+			Debris:AddItem(entity, 1.5)
 		end
-		if entity and entity.Parent then
-			for _, obj in ipairs(entity:GetDescendants()) do
-				if obj:IsA("BasePart") then
-					obj.CanCollide = false
-					obj.Anchored = false
-				end
-			end
-			Debris:AddItem(entity, 2)
-		end
-		finishShocker()
+		G.ShockerRunning = false
 	end
 
 	task.wait(0.15)
-	if not isPlayerLooking() then
-		dismissShocker(true)
-		return
-	end
+	if not looking() then finish(true) return end
 
-	local lookingTime = 0
-	local timeAway = 0
-	local totalElapsed = 0
-	local hasAttacked = false
+	local lookT, awayT, total = 0, 0, 0
+	while entity.Parent do
+		task.wait(0.08)
+		total += 0.08
+		if total >= 5 or not char.Parent or 0 >= hum.Health then finish(true) return end
 
-	while entity and entity.Parent and not hasAttacked do
-		task.wait(0.06)
-		totalElapsed += 0.06
-		if totalElapsed >= 5 then
-			dismissShocker(true)
-			return
-		end
-
-		if not char or not char.Parent or not hum or not (hum.Health > 0) then
-			if entity and entity.Parent then entity:Destroy() end
-			finishShocker()
-			return
-		end
-
-		if isPlayerLooking() then
-			lookingTime += 0.06
-			timeAway = 0
+		if looking() then
+			lookT += 0.08
+			awayT = 0
 		else
-			timeAway += 0.06
-			if lookingTime > 0.1 and timeAway >= 0.15 then
-				dismissShocker(true)
-				return
-			end
-			if timeAway >= 0.5 then
-				lookingTime = 0
-			end
+			awayT += 0.08
+			if lookT > 0.1 and awayT >= 0.15 then finish(true) return end
+			if awayT >= 0.5 then lookT = 0 end
 		end
 
-		if lookingTime >= 1.85 and not hasAttacked then
-			hasAttacked = true
-			if attackSound and attackSound:IsA("Sound") then attackSound:Play() end
-
-			local lunge = TweenService:Create(
-				mainPart,
-				TweenInfo.new(0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
-				{CFrame = root.CFrame}
-			)
-			lunge:Play()
-
-			task.delay(0.28, function()
-				if hum and hum.Parent and hum.Health > 0 then
+		if lookT >= 1.85 then
+			if atk and atk:IsA("Sound") then atk:Play() end
+			local tw = TweenService:Create(mainPart, TweenInfo.new(0.32, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {CFrame = root.CFrame})
+			tw:Play()
+			task.delay(0.25, function()
+				if hum.Parent and hum.Health > 0 then
 					hum:TakeDamage(25)
-					safeShake(hum, 0.55, 1.1)
-
-					if not (hum.Health > 0) then
-						pcall(function()
-							local statsFolder = ReplicatedStorage:FindFirstChild("GameStats")
-							local pStat = statsFolder and statsFolder:FindFirstChild("Player_" .. char.Name)
-							if pStat and pStat:FindFirstChild("Total") and pStat.Total:FindFirstChild("DeathCause") then
-								pStat.Total.DeathCause.Value = "Shocker"
-							end
-						end)
+					if G.SharedCamShake then G.SharedCamShake:ShakeOnce(12, 18, 0.05, 0.6) end
+					if 0 >= hum.Health then
+						pcall(function() ReplicatedStorage.GameStats["Player_" .. char.Name].Total.DeathCause.Value = "Shocker" end)
 					end
 				end
 			end)
-
-			lunge.Completed:Wait()
-			task.wait(0.45)
-			if entity and entity.Parent then entity:Destroy() end
-			finishShocker()
+			tw.Completed:Wait()
+			task.wait(0.4)
+			if entity.Parent then entity:Destroy() end
+			G.ShockerRunning = false
 			return
 		end
 	end
-
-	finishShocker()
+	G.ShockerRunning = false
 end
 
 task.spawn(function() pcall(SpawnShocker) end)
