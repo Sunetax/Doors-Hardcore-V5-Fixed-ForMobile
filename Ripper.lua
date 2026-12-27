@@ -1,125 +1,226 @@
 -- Ripper Fixed (V5)
+-- Ripper (V5)
 local G = getgenv()
-local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
-local Debris = game:GetService("Debris")
 
-local ghHost = table.concat({"raw", "github" .. "usercontent", "com"}, ".")
-local MODEL_URL = "https://" .. ghHost .. "/Francisco1692qzd/Doors-Hotel-Hardcore/main/ripperfix1.rbxm"
-local CRASH_URL = "https://" .. ghHost .. "/DripCapybara/Doors-Modes/main/HardcoreMode/game%20crash%20sound.mp3"
-
-G.RipperAssetCache = G.RipperAssetCache or {audio = {}, assetId = nil}
-
-local function getAsset(url, ext)
-	if G.RipperAssetCache.audio[url] then return G.RipperAssetCache.audio[url] end
+G.LoadGithubModel = function(url)
 	if not (writefile and getcustomasset and request) then return nil end
-	local fn = "rip_mob_" .. tostring(#url) .. "." .. ext
-	if not (isfile and isfile(fn)) then
-		local ok, res = pcall(request, {Url = url, Method = "GET"})
-		if not ok or not res or res.StatusCode ~= 200 or not res.Body or 100 >= #res.Body then return nil end
-		pcall(writefile, fn, res.Body)
+
+	local function generateFileName(u)
+		local hash = 0
+		for i = 1, #u do
+			hash = (hash * 31 + string.byte(u, i)) % 2^32
+		end
+		return "ripper_v2_" .. tostring(hash) .. ".rbxm"
 	end
-	local okA, id = pcall(getcustomasset, fn)
-	if okA and id then G.RipperAssetCache.audio[url] = id return id end
+
+	local fileName = generateFileName(url)
+	local success, exists = pcall(function() return isfile and isfile(fileName) end)
+
+	if success and exists then
+		local assetId = getcustomasset(fileName)
+		local loadSuccess, result = pcall(function() return game:GetObjects(assetId)[1] end)
+		if loadSuccess and result then return result end
+	end
+
+	local okReq, response = pcall(request, {Url = url, Method = "GET"})
+	if not okReq or not response or response.StatusCode ~= 200 or not response.Body or #response.Body < 100 then
+		return nil
+	end
+
+	pcall(writefile, fileName, response.Body)
+	local assetId = getcustomasset(fileName)
+	local loadSuccess, result = pcall(function() return game:GetObjects(assetId)[1] end)
+	if loadSuccess and result then return result end
 	return nil
 end
 
-local function createFallback()
-	local m = Instance.new("Model")
-	m.Name = "Death"
-	local p = Instance.new("Part", m)
-	p.Name = "Ripe"
-	p.Size = Vector3.new(6, 6, 6)
-	p.Transparency = 1
-	p.Anchored = true
-	p.CanCollide = false
-	local pe = Instance.new("ParticleEmitter", Instance.new("Attachment", p))
+G.LoadGithubAudio = function(url)
+	if not (writefile and getcustomasset and request) then return nil end
+
+	local function generateFileName(u)
+		local hash = 0
+		for i = 1, #u do
+			hash = (hash * 31 + string.byte(u, i)) % 2^32
+		end
+		return "ripper_v2_" .. tostring(hash) .. ".mp3"
+	end
+
+	local fileName = generateFileName(url)
+	local success, exists = pcall(function() return isfile and isfile(fileName) end)
+
+	if success and exists then
+		local ok, assetId = pcall(function() return getcustomasset(fileName) end)
+		if ok and assetId then return assetId end
+	end
+
+	local okReq, response = pcall(request, {
+		Url = url,
+		Method = "GET"
+	})
+	if not okReq or not response or response.StatusCode ~= 200 or not response.Body or #response.Body < 100 then
+		return nil
+	end
+
+	pcall(writefile, fileName, response.Body)
+	local ok, assetId = pcall(function() return getcustomasset(fileName) end)
+	if ok then return assetId end
+	return nil
+end
+
+local function CreateFallbackRipper()
+	local model = Instance.new("Model")
+	model.Name = "Death"
+	local part = Instance.new("Part")
+	part.Name = "Ripe"
+	part.Size = Vector3.new(6, 6, 6)
+	part.Transparency = 1
+	part.Anchored = true
+	part.CanCollide = false
+	part.Parent = model
+
+	local att = Instance.new("Attachment", part)
+	att.Name = "ripe"
+
+	local pe = Instance.new("ParticleEmitter", att)
 	pe.Texture = "rbxassetid://11971789697"
-	pe.Rate = 18
+	pe.Rate = 40
 	pe.Lifetime = NumberRange.new(0.4, 0.8)
+	pe.Speed = NumberRange.new(2, 6)
 	pe.Size = NumberSequence.new(4.5)
+	pe.LightEmission = 0.8
 	pe.LockedToPart = true
-	return m
+
+	local light = Instance.new("PointLight", part)
+	light.Color = Color3.fromRGB(255, 0, 0)
+	light.Range = 25
+	light.Brightness = 3
+
+	local sp = Instance.new("Sound", part)
+	sp.Name = "Spawn"
+	sp.SoundId = "rbxassetid://9125713501"
+	sp.Volume = 6
+
+	local amb = Instance.new("Sound", part)
+	amb.Name = "Ambush"
+	amb.SoundId = "rbxassetid://6963538865"
+	amb.Looped = true
+	amb.Volume = 10
+
+	return model
 end
 
 local function SPAWNHORROR()
-	if G.RipperRunning then return end
-	G.RipperRunning = true
-
-	local latestRoom = ReplicatedStorage:WaitForChild("GameData"):WaitForChild("LatestRoom")
-	local currentRooms = Workspace:WaitForChild("CurrentRooms")
+	local breakMove = false
+	local killed = false
+	local gameData = ReplicatedStorage:WaitForChild("GameData")
+	local latestRoom = gameData:WaitForChild("LatestRoom")
+	local currentRooms = workspace:WaitForChild("CurrentRooms")
 	local player = Players.LocalPlayer
 
-	local r = latestRoom.Value
-	if r == 50 or r == 100 or Workspace:FindFirstChild("SeekMovingNewClone") or Workspace:FindFirstChild("SeekMoving") then
-		G.RipperRunning = false
-		return
-	end
-
-	local mId = getAsset(MODEL_URL, "rbxm")
-	local okObj, obj = pcall(function() return mId and game:GetObjects(mId)[1] end)
-	local entity = (okObj and obj) or createFallback()
-	if not entity then G.RipperRunning = false return end
-
-	for _, o in ipairs(entity:GetDescendants()) do
-		if o:IsA("BasePart") then
-			o.Anchored = true
-			o.CanCollide = false
-			o.CastShadow = false
-		elseif o:IsA("ParticleEmitter") then
-			if o.Rate > 16 then o.Rate = 16 end
-		elseif o:IsA("Light") then
-			o.Shadows = false
+	if latestRoom.Value == 50 or latestRoom.Value == 100 then return end
+	for _, sound in ipairs(ReplicatedStorage:GetChildren()) do
+		if sound:IsA("Sound") and sound.IsPlaying and (sound.Name:find("Music") or sound.Name == "Shade") then
+			return
 		end
 	end
-	entity.Parent = Workspace
-	Debris:AddItem(entity, 45)
 
-	local camShake = G.SharedCamShake
-	if camShake then
-		pcall(function() camShake:Start() end)
-		camShake:ShakeOnce(12, 16, 0.2, 4)
+	local ambruhspeed = 120
+	local ambruhheight = Vector3.new(0, 8, 0)
+
+	local camShake, cameraShaker
+	local okShake, mod = pcall(function() return require(ReplicatedStorage:WaitForChild("CameraShaker")) end)
+	if okShake and mod then
+		cameraShaker = mod
+		local camera = workspace.CurrentCamera
+		camShake = cameraShaker.new(Enum.RenderPriority.Camera.Value, function(cf)
+			camera.CFrame = camera.CFrame * cf
+		end)
+		camShake:Start()
+		camShake:Shake(cameraShaker.Presets.Earthquake)
 	end
 
-	for _, idx in ipairs({latestRoom.Value, latestRoom.Value - 1}) do
-		local rm = currentRooms:FindFirstChild(tostring(idx))
-		if rm then
-			for _, v in ipairs(rm:GetDescendants()) do
-				if v:IsA("Light") then TweenService:Create(v, TweenInfo.new(1), {Color = Color3.fromRGB(255, 0, 0)}):Play() end
+	local domain = table.concat({"raw", "github" .. "usercontent", "com"}, ".")
+	local rawURL = "https://" .. domain .. "/Francisco1692qzd/Doors-Hotel-Hardcore/main/ripperfix1.rbxm"
+	local gameCrashURL = "https://" .. domain .. "/DripCapybara/Doors-Modes/main/HardcoreMode/game%20crash%20sound.mp3"
+
+	local entity = (G.LoadGithubModel and G.LoadGithubModel(rawURL)) or CreateFallbackRipper()
+	if not entity then return end
+
+	for _, obj in ipairs(entity:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			obj.Anchored = true
+			obj.CanCollide = false
+		end
+	end
+	entity.Parent = workspace
+
+	local tweenLights = TweenInfo.new(1)
+	local color = {Color = Color3.fromRGB(255, 0, 0)}
+	for _, roomIdx in ipairs({latestRoom.Value, latestRoom.Value - 1}) do
+		local r = currentRooms:FindFirstChild(tostring(roomIdx))
+		if r then
+			for _, v in ipairs(r:GetDescendants()) do
+				if v:IsA("Light") then
+					TweenService:Create(v, tweenLights, color):Play()
+					if v.Parent and v.Parent.Name == "LightFixture" and v.Parent:IsA("BasePart") then
+						TweenService:Create(v.Parent, tweenLights, color):Play()
+					end
+				end
 			end
 		end
 	end
 
 	local entityPart = entity:FindFirstChild("Ripe") or entity:FindFirstChildWhichIsA("BasePart")
-	if not entityPart then entity:Destroy() G.RipperRunning = false return end
+	if not entityPart then entity:Destroy() return end
 
 	local origSpawn = entityPart:FindFirstChild("Spawn")
 	if origSpawn and origSpawn:IsA("Sound") then
-		origSpawn.Parent = Workspace
-		origSpawn.Looped = false
-		origSpawn:Play()
-		Debris:AddItem(origSpawn, 9)
+		local spawnSound = origSpawn:Clone()
+		origSpawn:Destroy()
+		spawnSound.Parent = workspace
+		spawnSound.TimePosition = 0
+		spawnSound.Looped = false
+		spawnSound:Play()
 	end
 
-	local waypoints = {}
-	for num = math.max(1, latestRoom.Value - 7), latestRoom.Value do
-		local rm = currentRooms:FindFirstChild(tostring(num))
-		if rm then
-			local nodes = rm:FindFirstChild("Nodes")
-			local cnt = nodes and #nodes:GetChildren() or 0
-			if cnt > 0 then
-				for v = 1, cnt do
-					local n = nodes:FindFirstChild(tostring(v))
-					if n then table.insert(waypoints, {cf = n.CFrame + Vector3.new(0, 8, 0), room = rm}) end
+	local slam = Instance.new("Sound", entityPart)
+	slam.Volume = 10
+	slam.SoundId = "rbxassetid://1837829565"
+
+	local minRoom = math.max(1, latestRoom.Value - 7)
+	local waypoints, roomNumbers = {}, {}
+	for _, r in ipairs(currentRooms:GetChildren()) do
+		local num = tonumber(r.Name)
+		if num and not (num < minRoom) and not (num > latestRoom.Value) then
+			table.insert(roomNumbers, num)
+		end
+	end
+	table.sort(roomNumbers)
+
+	for _, num in ipairs(roomNumbers) do
+		local room = currentRooms:FindFirstChild(tostring(num))
+		if room then
+			local nodes = room:FindFirstChild("Nodes")
+			local nodeChildren = nodes and nodes:GetChildren() or {}
+			if #nodeChildren > 0 then
+				for v_idx = 1, #nodeChildren do
+					local node = nodes:FindFirstChild(tostring(v_idx))
+					if node then
+						table.insert(waypoints, {cf = node.CFrame + ambruhheight, room = room})
+					end
 				end
 			else
-				local ent = rm:FindFirstChild("RoomEntrance")
-				local ext = rm:FindFirstChild("RoomExit")
-				if ent then table.insert(waypoints, {cf = ent.CFrame + Vector3.new(0, 8, 0), room = rm}) end
-				if ext then table.insert(waypoints, {cf = ext.CFrame + Vector3.new(0, 8, 0), room = rm}) end
+				local entrance = room:FindFirstChild("RoomEntrance")
+				local exit = room:FindFirstChild("RoomExit")
+				if entrance then table.insert(waypoints, {cf = entrance.CFrame + ambruhheight, room = room}) end
+				if exit then table.insert(waypoints, {cf = exit.CFrame + ambruhheight, room = room}) end
+				if not entrance and not exit then
+					table.insert(waypoints, {cf = room:GetBoundingBox() + ambruhheight, room = room})
+				end
 			end
 		end
 	end
@@ -128,102 +229,168 @@ local function SPAWNHORROR()
 		if entity:IsA("Model") then entity:PivotTo(waypoints[1].cf) else entityPart.CFrame = waypoints[1].cf end
 	end
 
-	local breakMove, killed = false, false
-	local rayParams = RaycastParams.new()
-	rayParams.FilterDescendantsInstances = {entity}
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	local function canSeeTarget(target, size)
+		if killed then return false end
+		local hrp = target:FindFirstChild("HumanoidRootPart")
+		if not hrp then return false end
+		local origin = entityPart.Position
+		local diff = hrp.Position - origin
+		if diff.Magnitude > size then return false end
+
+		local rayParams = RaycastParams.new()
+		rayParams.FilterDescendantsInstances = {entity}
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		local result = workspace:Raycast(origin, diff.Unit * size, rayParams)
+		if result and result.Instance and result.Instance:IsDescendantOf(target) then
+			killed = true
+			return true
+		end
+		return false
+	end
 
 	task.spawn(function()
-		while entityPart.Parent and entity.Parent and not breakMove do
-			task.wait(0.18)
+		while entityPart and entityPart.Parent and entity and entity.Parent do
+			task.wait(0.1)
 			local char = player.Character
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if char and hrp and hum and hum.Health > 0 and not char:GetAttribute("Hiding") then
-				local diff = hrp.Position - entityPart.Position
-				if 50 >= diff.Magnitude then
-					rayParams.FilterDescendantsInstances = {entity, char}
-					local hit = Workspace:Raycast(entityPart.Position, diff, rayParams)
-					if not hit and not killed then
-						killed = true
-						breakMove = true
+			if char and hrp then
+				if canSeeTarget(char, 50) and not char:GetAttribute("Hiding") then
+					breakMove = true
+					local gui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+					gui.Name = "Noise"
+					gui.IgnoreGuiInset = true
+					local img = Instance.new("ImageLabel", gui)
+					img.Size = UDim2.new(1, 0, 1, 0)
+					img.BackgroundTransparency = 1
+					img.Image = "rbxassetid://236542974"
+					img.ImageTransparency = 1
 
-						local pg = player:WaitForChild("PlayerGui")
-						local gui = Instance.new("ScreenGui", pg)
-						gui.Name = "Noise"
-						gui.IgnoreGuiInset = true
-						local img = Instance.new("ImageLabel", gui)
-						img.Size = UDim2.new(1, 0, 1, 0)
-						img.BackgroundTransparency = 1
-						img.Image = "rbxassetid://236542974"
+					task.spawn(function()
+						local clone = entityPart:Clone()
+						clone.Parent = workspace
+						clone.CFrame = entityPart.CFrame
+						for _, x in ipairs(clone:GetDescendants()) do
+							if x:IsA("ParticleEmitter") then
+								task.spawn(function() x.Rate = 9999; task.wait(0.25); x.TimeScale = 0.0 end)
+							elseif x:IsA("Sound") then
+								x.Volume = 0
+							end
+						end
+						entity:Destroy()
 
-						local crash = Instance.new("Sound", Workspace)
-						local cId = getAsset(CRASH_URL, "mp3")
-						if cId then crash.SoundId = cId end
+						local crash = Instance.new("Sound", workspace)
+						local crashId = G.LoadGithubAudio(gameCrashURL)
+						if crashId then crash.SoundId = crashId end
 						crash.Volume = 4
 						crash:Play()
-						Debris:AddItem(crash, 5)
 
-						task.wait(1.8)
-						hum:TakeDamage(100)
-						pcall(function()
-							ReplicatedStorage.GameStats["Player_" .. char.Name].Total.DeathCause.Value = "Ripper"
-							local rem = ReplicatedStorage:FindFirstChild("RemotesFolder") or ReplicatedStorage:FindFirstChild("Bricks")
-							if rem and rem:FindFirstChild("DeathHint") then
-								firesignal(rem.DeathHint.OnClientEvent, {"You died to who you call Ripper...", "He screams so making you know his presence is here...", "Hide when this happens!"}, "Blue")
+						local static = Instance.new("Sound", workspace)
+						static.SoundId = "rbxassetid://372770465"
+						static.Volume = 10
+						static.Pitch = 0.7
+
+						local anchor = Instance.new("Part", workspace)
+						anchor.Name = "ripperAnchor"
+						anchor.Anchored = true
+						anchor.CanCollide = false
+						anchor.Transparency = 1
+						anchor.CFrame = workspace.CurrentCamera.CFrame
+
+						hrp.Anchored = true
+						workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+						local viewLoop = true
+						task.spawn(function()
+							while viewLoop do
+								workspace.CurrentCamera.CFrame = anchor.CFrame
+								img.Image = "rbxassetid://" .. ({8482795900, 236542974, 184251462, 236777652})[math.random(1, 4)]
+								RunService.RenderStepped:Wait()
 							end
 						end)
-						Debris:AddItem(gui, 1)
-						break
-					end
+
+						TweenService:Create(anchor, TweenInfo.new(0.3), {CFrame = CFrame.lookAt(anchor.Position, clone.Position)}):Play()
+						task.wait(1)
+						TweenService:Create(img, TweenInfo.new(2), {ImageTransparency = 0}):Play()
+						static:Play()
+						task.wait(2)
+						viewLoop = false
+						TweenService:Create(img, TweenInfo.new(1), {ImageTransparency = 1}):Play()
+						static:Destroy()
+						hrp.Anchored = false
+						ReplicatedStorage.GameStats["Player_" .. char.Name].Total.DeathCause.Value = "Ripper"
+						local hum = char:FindFirstChildWhichIsA("Humanoid")
+						if hum then hum:TakeDamage(100) end
+						local hints = {
+							"You died to who you call Ripper...",
+							"He screams so making you know his presence is here...",
+							"Hide when this happens!"
+						}
+						local rem = ReplicatedStorage:FindFirstChild("RemotesFolder") or ReplicatedStorage:FindFirstChild("Bricks")
+						if rem then firesignal(rem.DeathHint.OnClientEvent, hints, "Blue") end
+					end)
+				end
+
+				if not ((entityPart.Position - hrp.Position).Magnitude > 60) and camShake then
+					camShake:ShakeOnce(15, 25, 0, 2)
 				end
 			end
+			if breakMove then break end
 		end
 	end)
 
-	local ambush = entityPart:FindFirstChild("Ambush")
-	if ambush and ambush:IsA("Sound") then
-		ambush.SoundId = "rbxassetid://6963538865"
-		ambush.PlaybackSpeed = 0.37
-		ambush.Volume = 8
+	local ambushSound = entityPart:FindFirstChild("Ambush")
+	if ambushSound and ambushSound:IsA("Sound") then
+		ambushSound.SoundId = "rbxassetid://6963538865"
+		ambushSound.PlaybackSpeed = 0.37
+		ambushSound:Stop()
+		ambushSound.Volume = 10
 	end
 
 	task.wait(8)
-	if ambush and ambush:IsA("Sound") and not breakMove then ambush:Play() end
+
+	if ambushSound and ambushSound:IsA("Sound") then
+		ambushSound:Play()
+		TweenService:Create(ambushSound, TweenInfo.new(6), {Volume = 0.8}):Play()
+	end
 
 	for idx = 2, #waypoints do
-		if breakMove or not entity.Parent then break end
+		if breakMove or not entity or not entity.Parent then break end
 		local wp = waypoints[idx]
-		local sPos = entity:GetPivot().Position
-		local tPos = wp.cf.Position
-		local dur = math.max((tPos - sPos).Magnitude / 120, 0.02)
-		local el = 0
-		while dur > el and not breakMove and entity.Parent do
-			el += RunService.Heartbeat:Wait()
-			local cur = sPos:Lerp(tPos, math.clamp(el / dur, 0, 1))
-			local cf = CFrame.new(cur) * CFrame.lookAt(cur, tPos + Vector3.new(0, 0.001, 0)).Rotation
-			if entity:IsA("Model") then entity:PivotTo(cf) else entityPart.CFrame = cf end
+		local startPos = entity:GetPivot().Position
+		local targetPos = wp.cf.Position
+		local duration = math.max((targetPos - startPos).Magnitude / ambruhspeed, 0.02)
+		local elapsed = 0
+
+		while elapsed < duration and not breakMove and entity and entity.Parent do
+			elapsed += RunService.Heartbeat:Wait()
+			local alpha = math.clamp(elapsed / duration, 0, 1)
+			local currentPos = startPos:Lerp(targetPos, alpha)
+			local lookCF = CFrame.lookAt(currentPos, targetPos + Vector3.new(0, 0.001, 0))
+			local finalCF = CFrame.new(currentPos) * lookCF.Rotation
+			if entity:IsA("Model") then entity:PivotTo(finalCF) else entityPart.CFrame = finalCF end
 		end
+
 		if wp.room and wp.room:FindFirstChild("Door") then
 			pcall(function() wp.room.Door.ClientOpen:FireServer() end)
 		end
 	end
 
-	if not breakMove and entity.Parent then
-		if camShake then camShake:ShakeOnce(16, 20, 0.05, 1.5) end
-		local slam = Instance.new("Sound", entityPart)
-		slam.SoundId = "rbxassetid://1837829565"
-		slam.Volume = 8
+	if not breakMove and entity and entity.Parent then
+		if camShake and cameraShaker then camShake:Shake(cameraShaker.Presets.Explosion) end
+		local lastR = currentRooms:FindFirstChild(tostring(latestRoom.Value))
+		if lastR and lastR:FindFirstChild("Door") then
+			pcall(function() lastR.Door.ClientOpen:FireServer() end)
+		end
 		slam:Play()
-		task.wait(0.8)
+		task.wait(1)
 		entityPart.Anchored = false
-		if G.GrantHardcoreAchievement then pcall(G.GrantHardcoreAchievement, "Ripper") end
-		Debris:AddItem(entity, 3)
-	elseif entity and entity.Parent then
-		entity:Destroy()
-	end
+		entityPart.CanCollide = false
 
-	G.RipperRunning = false
+		if getgenv().GrantHardcoreAchievement then
+			getgenv().GrantHardcoreAchievement("Ripper")
+		end
+
+		game:GetService("Debris"):AddItem(entity, 5)
+	end
 end
 
 task.spawn(function() pcall(SPAWNHORROR) end)
