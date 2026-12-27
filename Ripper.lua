@@ -1,5 +1,4 @@
 -- Ripper Fixed (V5)
--- Ripper (V5)
 local G = getgenv()
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
